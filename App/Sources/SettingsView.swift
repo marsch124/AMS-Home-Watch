@@ -21,8 +21,8 @@ struct SettingsView: View {
             }
             #if os(iOS)
             group("Notifications", Part.sam.tint) {
-                line("Alarms on this device", m.noticeNote == nil ? "On" : "Off")
-                if m.noticeNote != nil, let b = NowView.settingsButton {
+                line("Alarms on this device", m.permissionNote != nil ? "Off" : m.noticeNotes.isEmpty ? "On" : "Not ready, see Now")
+                if m.permissionNote != nil, let b = NowView.settingsButton {
                     Button(b.0, action: b.1).buttonStyle(MainButtonStyle(tint: Part.sam.fill)).padding(.vertical, 6)
                 }
             }
@@ -195,7 +195,7 @@ struct MacSetupSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             SheetBar(title: "This Mac", cancel: nil, doneWord: "Done") {
-                if m.role == nil { m.role = "viewer" }
+                if m.role == nil { m.choose("viewer") }
                 dismiss()
             }
             PageScroll {
@@ -235,8 +235,10 @@ struct MacSetupSheet: View {
     private func choice(_ title: String, _ detail: String, _ icon: String, _ role: String) -> some View {
         let on = m.role == role
         return Button {
-            m.role = role
-            if role == "home" { Probe.shared.start() } else { Probe.shared.stop() }
+            m.choose(role)
+            // A Mac that is watched must open the app by itself after a power cut: on from the start, he can switch it off.
+            if role == "home", Probe.canOpenAtLogin, !Probe.opensAtLogin { loginNote = Probe.setOpenAtLogin(true) }
+            atLogin = Probe.opensAtLogin
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 22))

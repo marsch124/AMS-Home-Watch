@@ -63,19 +63,21 @@ public enum Rules {
     // MARK: Silence
 
     public static func isSilent(_ r: Report, _ l: Limits, now: Date) -> Bool {
-        now.timeIntervalSince(r.at) > Double(l.silenceHours) * 3_600
+        now.timeIntervalSince(r.heard) > Double(l.silenceHours) * 3_600
     }
     /// When a device that has seen this report should start to worry.
-    public static func silenceAlarmDate(_ r: Report, _ l: Limits) -> Date { r.at.addingTimeInterval(Double(l.silenceHours) * 3_600) }
+    public static func silenceAlarmDate(_ r: Report, _ l: Limits) -> Date { r.heard.addingTimeInterval(Double(l.silenceHours) * 3_600) }
     public static func silenceAlarmText(_ r: Report, _ l: Limits, _ cal: Calendar) -> String {
-        "No word from the Mac mini for \(l.silenceHours == 24 ? "a day" : span(Double(l.silenceHours) * 3_600)). Last report \(clock(r.at, cal))."
+        "No word from the Mac mini since \(clock(r.heard, cal)). Open Home Watch to check."
     }
+    /// How often the iPhone is nudged. iOS lets only a few quiet nudges an hour through, so not with every report.
+    public static func nudgeEvery(_ l: Limits) -> TimeInterval { l.silenceHours == 1 ? 1_200 : l.silenceHours == 3 ? 2_700 : 3 * 3_600 }
 
     // MARK: The eight rows
 
-    public static func rows(_ r: Report, _ l: Limits, now: Date, cal: Calendar = .current) -> [Row] {
-        if isSilent(r, l, now: now) {
-            let known = "Last known, " + whenLower(r.at, now: now, cal)
+    public static func rows(_ r: Report, _ l: Limits, now: Date, reachable: Bool = true, cal: Calendar = .current) -> [Row] {
+        if !reachable || isSilent(r, l, now: now) {
+            let known = "Last known, " + whenLower(r.heard, now: now, cal)
             return live(r, l, now: r.at, cal: cal).map { Row(part: $0.part, value: $0.value, detail: known, level: .unknown) }
         }
         return live(r, l, now: now, cal: cal)
@@ -88,18 +90,27 @@ public enum Rules {
     static func row(_ p: Part, _ r: Report, _ l: Limits, now: Date, cal: Calendar) -> Row {
         switch p {
         case .mac:
-            guard let b = r.bootedAt else { return Row(part: p, value: "On", detail: "Reported " + ago(r.at, now: now), level: .fine) }
+            guard let b = r.bootedAt else { return Row(part: p, value: "On", detail: "Reported " + ago(r.heard, now: now), level: .fine) }
             let up = now.timeIntervalSince(b)
             if up < 86_400 {
                 return Row(part: p, value: "Restarted " + whenLower(b, now: now, cal), detail: "A power cut, an update, or you", level: .soon)
             }
+            if r.opensAtLogin == false {
+                return Row(part: p, value: "On", detail: "Home Watch would not open by itself after a restart", level: .soon)
+            }
+            if let built = r.builtAt, now.timeIntervalSince(built) > 75 * 86_400 {
+                return Row(part: p, value: "On", detail: "Update Home Watch there: a test version stops after 90 days", level: .soon)
+            }
             return Row(part: p, value: "On", detail: "Running \(days(Int(up / 86_400))) without a restart", level: .fine)
         case .internet:
+            if r.online == false {
+                return Row(part: p, value: "Away", detail: "The Mac at home cannot reach the internet now", level: .alarm)
+            }
             if let from = r.outageFrom, let to = r.outageTo, now.timeIntervalSince(to) < 86_400, to > from {
                 return Row(part: p, value: "Was away \(span(to.timeIntervalSince(from)))",
                            detail: "\(when(from, now: now, cal)) to \(clock(to, cal))", level: .soon)
             }
-            return Row(part: p, value: "Works", detail: "Checked " + ago(r.at, now: now), level: .fine)
+            return Row(part: p, value: "Works", detail: "Checked " + ago(r.heard, now: now), level: .fine)
         case .backup:
             switch r.backupState ?? "unreadable" {
             case "notPermitted":
@@ -122,7 +133,7 @@ public enum Rules {
                 return Row(part: p, value: "Can't read", detail: "The disk did not answer", level: .soon)
             }
             let share = Double(free) / Double(total)
-            let level: Level = share < 0.05 ? .alarm : share < 0.10 ? .soon : .fine
+            let level = r.diskLevel.flatMap(Level.init) ?? diskLevel(share: share, before: nil)
             return Row(part: p, value: gb(free) + " free", detail: "Of " + gb(total) + (level == .fine ? "" : ", nearly full"), level: level)
         case .sam:
             var closed: [String] = []
@@ -138,10 +149,18 @@ public enum Rules {
             if !closed.isEmpty {
                 return Row(part: p, value: closed.joined(separator: " and ") + " closed", detail: "Sam is not running, " + notes, level: .alarm)
             }
+            if r.samFolderChosen != true || r.samChangedAt == nil {
+                return Row(part: p, value: r.samFolderChosen == true ? "Notes not found" : "Notes not chosen",
+                           detail: "Claude and Obsidian are open", level: .soon)
+            }
             return Row(part: p, value: "Running", detail: "Claude and Obsidian open, " + notes, level: .fine)
         case .photos:
             guard r.photosState == "ok", let n = r.photosCount else {
                 return Row(part: p, value: "Can't read", detail: r.photosState == "notAllowed" ? "Photos access is off on the Mac mini" : r.photosState == "unknown" ? "Photos access not given yet on the Mac mini" : "The library did not answer", level: .soon)
+            }
+            if n == 0 { return Row(part: p, value: "Empty", detail: "The Photos library has no items", level: .soon) }
+            if let w = r.photosWeekAgo, w >= 50, Double(n) < Double(w) * 0.9 {
+                return Row(part: p, value: grouped(n) + " items", detail: "\(grouped(w - n)) fewer than a week ago", level: .soon)
             }
             var d = "Counted only"
             if let w = r.photosWeekAgo { d += n > w ? ", grew by \(grouped(n - w)) this week" : n < w ? ", \(grouped(w - n)) fewer than a week ago" : ", no new ones this week" }
@@ -163,18 +182,29 @@ public enum Rules {
         }
     }
 
+    /// Under 10 % is amber, under 5 % red. It gets better again only one point above the limit.
+    public static func diskLevel(share: Double, before: Level?) -> Level {
+        if share < 0.05 || (before == .alarm && share < 0.06) { return .alarm }
+        if share < 0.10 || ((before == .soon || before == .alarm) && share < 0.11) { return .soon }
+        return .fine
+    }
+
     // MARK: The top card
 
-    public static func verdict(_ r: Report?, _ l: Limits, now: Date, cal: Calendar = .current) -> Verdict {
+    public static func verdict(_ r: Report?, _ l: Limits, now: Date, reachable: Bool = true, cal: Calendar = .current) -> Verdict {
+        if !reachable {
+            return Verdict(level: .unknown, title: "Can't reach iCloud", detail: "So this device does not know how home is."
+                           + (r.map { " Last report \(whenLower($0.heard, now: now, cal))." } ?? ""))
+        }
         guard let r else {
             return Verdict(level: .unknown, title: "No report yet", detail: "Open Home Watch once on the Mac at home.")
         }
         if isSilent(r, l, now: now) {
-            return Verdict(level: .alarm, title: "Silent for " + span(now.timeIntervalSince(r.at)),
-                           detail: "Last report \(whenLower(r.at, now: now, cal)). The Mac mini is off, or home has no internet.", silent: true)
+            return Verdict(level: .alarm, title: "Silent for " + span(now.timeIntervalSince(r.heard)),
+                           detail: "Last report \(whenLower(r.heard, now: now, cal)). The Mac mini is off, waits for a login, or has no internet.", silent: true)
         }
         let rows = live(r, l, now: now, cal: cal)
-        let who = (r.machine ?? "The Mac mini") + " reported " + ago(r.at, now: now)
+        let who = (r.machine ?? "The Mac mini") + " reported " + ago(r.heard, now: now)
         let alarms = rows.filter { $0.level == .alarm }, soons = rows.filter { $0.level == .soon }
         if !alarms.isEmpty { return Verdict(level: .alarm, title: "Needs you: " + names(alarms), detail: who) }
         if !soons.isEmpty { return Verdict(level: .soon, title: "Look soon: " + names(soons), detail: who) }
@@ -188,6 +218,9 @@ public enum Rules {
 
     /// What changed between two looks. A step up (worse) is told; back to fine goes in the diary only.
     public static func events(old: Report?, new: Report, _ l: Limits, cal: Calendar = .current) -> [Event] {
+        // A break in the internet is told once, when it is over and its length is known.
+        var old = old, new = new
+        old?.online = nil; new.online = nil
         var out: [Event] = []
         let now = new.at
         if let old, new.at.timeIntervalSince(old.at) > Double(l.silenceHours) * 3_600 {
@@ -201,24 +234,33 @@ public enum Rules {
             if row.level > wasLevel || (row.level >= .soon && row.level == wasLevel && isNewTrouble(row.part, old, new)) {
                 // An alarm, a restart and an internet break reach the iPhone at once; the rest waits for the morning line.
                 let push = row.level == .alarm || row.part == .mac || row.part == .internet
-                out.append(Event(at: now, part: row.part.rawValue, level: row.level, text: "\(row.part.name): \(lowerFirst(row.value)). \(row.detail).", push: push))
+                out.append(Event(at: now, part: row.part.rawValue, level: row.level, text: eventText(row), push: push))
             } else if row.level == .fine && wasLevel >= .soon && old != nil {
                 out.append(Event(at: now, part: row.part.rawValue, level: .fine, text: "\(row.part.name): fine again.", push: false))
             }
         }
         return out
     }
+    /// The line stands under its own day in the diary, so "today" before a time is left out.
+    static func eventText(_ row: Row) -> String {
+        let s = "\(row.part.name): \(lowerFirst(row.value))." + (row.part == .update ? "" : " \(row.detail).")
+        return s.replacingOccurrences(of: "[Tt]oday (?=[0-9])", with: "", options: .regularExpression)
+    }
     /// A second restart or a second break while the first still shows is news too.
     static func isNewTrouble(_ p: Part, _ old: Report?, _ new: Report) -> Bool {
         guard let old else { return false }
         switch p {
         case .mac: return new.bootedAt != nil && old.bootedAt != nil && abs(new.bootedAt!.timeIntervalSince(old.bootedAt!)) > 120
-        case .internet: return new.outageTo != old.outageTo
+        case .internet:
+            guard let to = new.outageTo else { return false }
+            // Saved dates lose their fractions of a second: compare with a margin.
+            return old.outageTo.map { abs(to.timeIntervalSince($0)) > 120 } ?? true
+        case .sam: return (old.claudeOpen != false && new.claudeOpen == false) || (old.obsidianOpen != false && new.obsidianOpen == false)
         default: return false
         }
     }
     /// "Restarted today" reads "restarted today" inside a sentence; a name (Claude, macOS 27.2) keeps its letters.
-    static let plainStarts: Set<String> = ["Restarted", "Was", "Can't", "Not", "Never", "Hot", "Too", "No"]
+    static let plainStarts: Set<String> = ["Restarted", "Was", "Away", "Empty", "Notes", "Can't", "Not", "Never", "Hot", "Too", "No"]
     static func lowerFirst(_ s: String) -> String {
         guard let first = s.split(separator: " ").first, plainStarts.contains(String(first)) else { return s }
         return s.prefix(1).lowercased() + s.dropFirst()

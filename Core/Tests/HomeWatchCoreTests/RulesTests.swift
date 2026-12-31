@@ -49,7 +49,7 @@ final class RulesTests: XCTestCase {
         var one = Limits(); one.silenceHours = 1
         XCTAssertTrue(Rules.isSilent(good(), one, now: date("2026-12-31 10:38")))
         XCTAssertEqual(Rules.silenceAlarmDate(good(), Limits()), date("2026-12-31 12:37"))
-        XCTAssertEqual(Rules.silenceAlarmText(good(), Limits(), cal), "No word from the Mac mini for 3 hours. Last report 09:37.")
+        XCTAssertEqual(Rules.silenceAlarmText(good(), Limits(), cal), "No word from the Mac mini since 09:37. Open Home Watch to check.")
     }
     func testBackupLimit() {
         var r = good(); r.backupAt = date("2026-12-27 03:10")
@@ -72,7 +72,8 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(row(.sam, r).level, .alarm); XCTAssertEqual(row(.sam, r).value, "Claude closed")
         r.obsidianOpen = false; XCTAssertEqual(row(.sam, r).value, "Claude and Obsidian closed")
         r = good(); r.samFolderChosen = false
-        XCTAssertEqual(row(.sam, r).detail, "Claude and Obsidian open, notes folder not chosen")
+        XCTAssertEqual(row(.sam, r).level, .soon); XCTAssertEqual(row(.sam, r).value, "Notes not chosen")
+        r = good(); r.samChangedAt = nil; XCTAssertEqual(row(.sam, r).value, "Notes not found")
         r = good(); r.samChangedAt = date("2026-10-12 10:00")
         XCTAssertEqual(row(.sam, r).detail, "Claude and Obsidian open, notes changed on 12 Oct")
     }
@@ -113,6 +114,51 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(e[0].text, "The Mac mini was silent for 5 hours, from today 09:37 to 15:00.")
         // The very first report: only what is wrong.
         XCTAssertEqual(Rules.events(old: nil, new: good(), Limits(), cal: cal), [])
+    }
+    /// The way the Mac at home really works: what was seen goes through the saved file between two looks.
+    func testOutboxTellsOnceAndKeepsUndelivered() throws {
+        let enc = JSONEncoder(), dec = JSONDecoder(); enc.dateEncodingStrategy = .iso8601; dec.dateDecodingStrategy = .iso8601
+        func saved(_ b: Outbox) throws -> Outbox { try dec.decode(Outbox.self, from: enc.encode(b)) }
+        var box = Outbox(); box.look(good(), Limits(), morning: false, cal: cal)
+        XCTAssertEqual(box.pending, [])
+        // Offline: nothing is told yet, then one line when it is over, not one at every look.
+        var r = good(); r.at += 300; r.online = false
+        box = try saved(box); box.look(r, Limits(), morning: false, cal: cal); XCTAssertEqual(box.pending.count, 0)
+        r.online = true; r.outageFrom = r.at.addingTimeInterval(0.37); r.outageTo = r.at.addingTimeInterval(900.73)
+        for _ in 0..<5 { r.at += 300; box = try saved(box); box.look(r, Limits(), morning: false, cal: cal) }
+        XCTAssertEqual(box.pending.map(\.part), ["internet"])
+        // Trouble that came and went while iCloud was away is kept, with the same id through a retry.
+        r.at += 300; r.claudeOpen = false; box.look(r, Limits(), morning: false, cal: cal)
+        r.at += 300; r.claudeOpen = true; box.look(r, Limits(), morning: false, cal: cal)
+        XCTAssertEqual(box.pending.map(\.part), ["internet", "sam", "sam"])
+        XCTAssertEqual(try saved(box).pending.map(\.id), box.pending.map(\.id))
+        box.delivered(Set(box.pending.prefix(2).map(\.id))); XCTAssertEqual(box.pending.map(\.level), [.fine])
+        // An old "Good morning" is dropped.
+        box = Outbox(); box.look(good(), Limits(), morning: true, cal: cal); XCTAssertEqual(box.pending.count, 1)
+        r = good(); r.at += 4 * 3_600; box.look(r, Limits(), morning: false, cal: cal)
+        XCTAssertFalse(box.pending.contains { $0.part == "morning" })
+    }
+    func testNeverGreenWhenNotKnownOrWrong() {
+        XCTAssertEqual(Rules.verdict(good(), Limits(), now: now, reachable: false, cal: cal).level, .unknown)
+        XCTAssertTrue(Rules.rows(good(), Limits(), now: now, reachable: false, cal: cal).allSatisfy { $0.level == .unknown })
+        var r = good(); r.online = false; XCTAssertEqual(row(.internet, r).level, .alarm)
+        r = good(); r.photosCount = 0; XCTAssertEqual(row(.photos, r).level, .soon)
+        r.photosCount = 40_000; XCTAssertEqual(row(.photos, r).level, .soon)
+        r = good(); r.opensAtLogin = false; XCTAssertEqual(row(.mac, r).level, .soon)
+        r = good(); r.builtAt = date("2026-10-01 09:00"); XCTAssertEqual(row(.mac, r).level, .soon)
+        // iCloud's time counts, not a home clock that runs two hours ahead.
+        r = good(); r.at = date("2026-12-31 11:37"); r.receivedAt = date("2026-12-31 09:37")
+        XCTAssertTrue(Rules.isSilent(r, Limits(), now: date("2026-12-31 12:40")))
+    }
+    func testDiskMarginAndSecondApp() {
+        XCTAssertEqual(Rules.diskLevel(share: 0.049, before: .soon), .alarm)
+        XCTAssertEqual(Rules.diskLevel(share: 0.052, before: .alarm), .alarm)
+        XCTAssertEqual(Rules.diskLevel(share: 0.061, before: .alarm), .soon)
+        XCTAssertEqual(Rules.diskLevel(share: 0.105, before: .soon), .soon)
+        XCTAssertEqual(Rules.diskLevel(share: 0.105, before: .fine), .fine)
+        var one = good(); one.claudeOpen = false
+        var two = one; two.at += 300; two.obsidianOpen = false
+        XCTAssertEqual(Rules.events(old: one, new: two, Limits(), cal: cal).map(\.push), [true])
     }
     func testMorning() {
         XCTAssertEqual(Rules.morningLine(good(), Limits(), cal: cal), "Good morning. All is well at home: backup today 03:10, Sam running, 312 GB free.")

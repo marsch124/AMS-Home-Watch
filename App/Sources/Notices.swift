@@ -26,8 +26,8 @@ enum Notices {
         queue.async {
             // The same id replaces the one that waits; it is never removed first.
             UNUserNotificationCenter.current().add(request) { error in
-                guard let error else { return }
-                Task { @MainActor in Model.shared.noticeNote = "The silence alarm could not be planned: \(error.localizedDescription)" }
+                guard let error else { Task { @MainActor in Model.shared.planNote = nil }; return }
+                Task { @MainActor in Model.shared.planNote = "The silence alarm could not be planned: \(error.localizedDescription)" }
             }
         }
     }
@@ -41,20 +41,30 @@ enum Notices {
                 case .notDetermined where ask:
                     center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
                         Task { @MainActor in
-                            Model.shared.noticeNote = ok ? nil : offText
+                            Model.shared.permissionNote = ok ? nil : offText
                             if ok, let r = Model.shared.report { armSilence(r, Model.shared.limits) }
                         }
                     }
                 case .denied:
-                    Task { @MainActor in Model.shared.noticeNote = offText }
+                    Task { @MainActor in Model.shared.permissionNote = offText }
                 case .notDetermined:
                     break
                 default:
-                    Task { @MainActor in if Model.shared.noticeNote == offText { Model.shared.noticeNote = nil } }
+                    Task { @MainActor in Model.shared.permissionNote = nil }
                 }
             }
         }
     }
+    /// Signs up with iCloud for the alarms, and tries again each time the app is opened until it worked.
+    @MainActor static func signUp() async {
+        let m = Model.shared
+        m.backgroundNote = UIApplication.shared.backgroundRefreshStatus == .available ? nil
+            : "Background App Refresh is off for Home Watch, so the silence alarm can ring although home is well."
+        guard !signedUp else { return }
+        do { try await Cloud.subscribe(); signedUp = true; m.signupNote = nil }
+        catch { m.signupNote = "This device could not ask iCloud for alarms yet. " + Cloud.words(error) }
+    }
+    @MainActor private static var signedUp = false
     static let offText = "Notifications are off for Home Watch, so an alarm cannot reach this device."
 }
 
@@ -110,7 +120,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Task { @MainActor in Model.shared.noticeNote = "This device could not sign up for notifications from iCloud: \(error.localizedDescription)" }
+        Task { @MainActor in Model.shared.planNote = "This device could not sign up for notifications: \(error.localizedDescription)" }
     }
 }
 #endif

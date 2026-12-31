@@ -21,8 +21,8 @@ enum Guide {
         Part(title: "Silence", tint: P.backup.tint, lines: [
             Line(text: "A Mac that is off cannot say so. So no report for 3 hours is the alarm."),
             Line(text: "The top turns red, and the rows show what was last known with a question mark."),
-            Line(text: "Your iPhone keeps a waiting alarm and moves it forward with every report it hears of."),
-            Line(text: "If the iPhone itself has no internet for 3 hours, the alarm rings too: open the app to see the truth."),
+            Line(text: "Your iPhone keeps a waiting alarm and moves it forward each time it hears from home."),
+            Line(text: "The alarm also rings when the iPhone itself heard nothing for 3 hours: open the app to see the truth."),
         ]),
         Part(title: "What you are told", tint: P.sam.tint, lines: [
             Line(text: "At once: an alarm, a restart of the Mac mini, and a break in the internet at home."),
@@ -42,7 +42,8 @@ enum Guide {
             Line(text: "Amber triangle: look soon. Nothing is broken yet.", symbol: Level.soon.symbol, tint: Level.soon.color),
             Line(text: "Red octagon with a cross: alarm. It needs you.", symbol: Level.alarm.symbol, tint: Level.alarm.color),
             Line(text: "Grey question mark: not known. The Mac mini is silent; the row shows what was last known.", symbol: Level.unknown.symbol, tint: Level.unknown.color),
-            Line(text: "House: the Mac mini reports.", symbol: "house.fill", tint: Level.fine.color),
+            Line(text: "House: how home is. Green, amber or red as above.", symbol: "house.fill", tint: Level.fine.color),
+            Line(text: "Grey card: this device cannot reach iCloud, so it does not know.", symbol: "house", tint: Level.unknown.cardColor),
             Line(text: "House with a line through it: the Mac mini is silent.", symbol: "house.slash.fill", tint: Level.alarm.color),
             Line(text: "Cloud with a line through it: this device cannot reach iCloud.", symbol: "icloud.slash", tint: Level.soon.color),
             Line(text: "Bell with a line through it: an alarm cannot reach this device.", symbol: "bell.slash", tint: Level.soon.color),

@@ -20,7 +20,7 @@ enum SampleData {
         let events = [
             Event(id: "s1", at: at(daysAgo: 2, 7, 40), part: "silence", level: .alarm, text: "The Mac mini was silent for 5 hours, from 02:14 to 07:40.", push: false),
             Event(id: "s2", at: at(daysAgo: 2, 7, 40), part: "mac", level: .soon, text: "Mac mini: restarted 07:38. A power cut, an update, or you.", push: true),
-            Event(id: "s3", at: at(daysAgo: 5, 9, 0), part: "update", level: .soon, text: "Update: macOS 27.2 waits. Waiting.", push: false),
+            Event(id: "s3", at: at(daysAgo: 5, 9, 0), part: "update", level: .soon, text: "Update: macOS 27.2 waits.", push: false),
             Event(id: "s4", at: at(daysAgo: 9, 14, 20), part: "sam", level: .alarm, text: "Sam: Obsidian closed. Sam is not running, notes changed yesterday.", push: true),
             Event(id: "s5", at: at(daysAgo: 9, 15, 5), part: "sam", level: .fine, text: "Sam: fine again.", push: false),
             Event(id: "s6", at: at(daysAgo: 16, 3, 0), part: "backup", level: .alarm, text: "Time Machine: 4 days old. Newest 12 Dec 03:10 on Home Backup.", push: true),

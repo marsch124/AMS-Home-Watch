@@ -17,6 +17,12 @@ enum Cloud {
         #endif
     }
     static var db: CKDatabase { CKContainer(identifier: containerID).privateCloudDatabase }
+    /// Every call gives up after a minute, so one that hangs never stops the watching.
+    private static func timed<T>(_ body: (CKDatabase) async throws -> T) async throws -> T {
+        let c = CKOperation.Configuration()
+        c.timeoutIntervalForRequest = 30; c.timeoutIntervalForResource = 60; c.qualityOfService = .userInitiated
+        return try await db.configuredWith(configuration: c) { try await body($0) }
+    }
     static let reportID = CKRecord.ID(recordName: "report")
 
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
@@ -51,31 +57,35 @@ enum Cloud {
 
     static func fetchReport() async throws -> Report? {
         do {
-            let rec = try await db.record(for: reportID)
+            let rec = try await timed { try await $0.record(for: reportID) }
             guard let json = rec["json"] as? String else { return nil }
-            return try decoder.decode(Report.self, from: Data(json.utf8))
+            var r = try decoder.decode(Report.self, from: Data(json.utf8))
+            r.receivedAt = rec.modificationDate
+            return r
         } catch let e as CKError where e.code == .unknownItem {
             return nil
         }
     }
 
     /// The report and what it brought for the diary go up together.
-    static func save(_ report: Report, events: [Event]) async throws {
+    /// `nudge`: also move the quiet nudge the iPhone listens for.
+    static func save(_ report: Report, events: [Event], nudge: Bool) async throws {
         let rec = CKRecord(recordType: "Report", recordID: reportID)
         rec["json"] = String(decoding: try encoder.encode(report), as: UTF8.self) as CKRecordValue
         rec["at"] = report.at as CKRecordValue
-        let all = [rec] + events.map(record)
-        let result = try await db.modifyRecords(saving: all, deleting: [], savePolicy: .allKeys, atomically: false)
+        var all = [rec] + events.map { record($0) }
+        if nudge { all.append(record(Event(id: "nudge", at: report.at, part: "nudge", level: .fine, text: "", push: false), push: 2)) }
+        let result = try await timed { [all] in try await $0.modifyRecords(saving: all, deleting: [], savePolicy: .allKeys, atomically: false) }
         for (_, r) in result.saveResults { if case .failure(let e) = r { throw e } }
     }
 
-    static func record(_ e: Event) -> CKRecord {
+    static func record(_ e: Event, push: Int? = nil) -> CKRecord {
         let rec = CKRecord(recordType: "Event", recordID: CKRecord.ID(recordName: "event-" + e.id))
         rec["text"] = e.text as CKRecordValue
         rec["at"] = e.at as CKRecordValue
         rec["part"] = e.part as CKRecordValue
         rec["level"] = e.level.rawValue as CKRecordValue
-        rec["push"] = (e.push ? 1 : 0) as CKRecordValue
+        rec["push"] = (push ?? (e.push ? 1 : 0)) as CKRecordValue
         return rec
     }
 
@@ -83,15 +93,16 @@ enum Cloud {
         let q = CKQuery(recordType: "Event", predicate: NSPredicate(format: "at > %@", since as NSDate))
         q.sortDescriptors = [NSSortDescriptor(key: "at", ascending: false)]
         var out: [Event] = []
-        var page = try await db.records(matching: q, resultsLimit: 200)
+        var page = try await timed { try await $0.records(matching: q, resultsLimit: 200) }
         while true {
             for (id, r) in page.matchResults {
-                guard case .success(let rec) = r, let text = rec["text"] as? String, let at = rec["at"] as? Date else { continue }
+                guard case .success(let rec) = r, let text = rec["text"] as? String, let at = rec["at"] as? Date,
+                      (rec["part"] as? String) != "nudge" else { continue }
                 out.append(Event(id: id.recordName, at: at, part: (rec["part"] as? String) ?? "",
                                  level: Level(rawValue: (rec["level"] as? Int) ?? 1) ?? .soon, text: text, push: ((rec["push"] as? Int) ?? 0) == 1))
             }
             guard let cursor = page.queryCursor, out.count < 1_000 else { break }
-            page = try await db.records(continuingMatchFrom: cursor, resultsLimit: 200)
+            page = try await timed { try await $0.records(continuingMatchFrom: cursor, resultsLimit: 200) }
         }
         return out
     }
@@ -99,32 +110,32 @@ enum Cloud {
     /// The Mac at home clears diary lines older than 30 days.
     static func prune(before: Date) async {
         let q = CKQuery(recordType: "Event", predicate: NSPredicate(format: "at < %@", before as NSDate))
-        guard let page = try? await db.records(matching: q, desiredKeys: [], resultsLimit: 200) else { return }
+        guard let page = try? await timed({ try await $0.records(matching: q, desiredKeys: [], resultsLimit: 200) }) else { return }
         let ids = page.matchResults.map(\.0)
-        if !ids.isEmpty { _ = try? await db.modifyRecords(saving: [], deleting: ids) }
+        if !ids.isEmpty { _ = try? await timed { try await $0.modifyRecords(saving: [], deleting: ids) } }
     }
 
     #if os(iOS)
     /// The iPhone asks iCloud to tell it: a visible notification for what must be told at once,
-    /// and a quiet nudge for every report, so the "silent for 3 hours" alarm can be pushed forward.
+    /// and a quiet nudge now and then, so the "silent for 3 hours" alarm can be pushed forward.
     static func subscribe() async throws {
         let alert = CKQuerySubscription(recordType: "Event", predicate: NSPredicate(format: "push == 1"),
                                         subscriptionID: "event-alerts", options: [.firesOnRecordCreation])
         let a = CKSubscription.NotificationInfo()
         a.title = "Home Watch"
-        a.alertLocalizationKey = "%1$@"
+        a.alertLocalizationKey = "EVENT_TEXT"
         a.alertLocalizationArgs = ["text"]
         a.soundName = "default"
         a.shouldSendContentAvailable = true
         alert.notificationInfo = a
 
-        let beat = CKQuerySubscription(recordType: "Report", predicate: NSPredicate(format: "at > %@", Date(timeIntervalSince1970: 0) as NSDate),
-                                       subscriptionID: "report-beat", options: [.firesOnRecordCreation, .firesOnRecordUpdate])
+        let beat = CKQuerySubscription(recordType: "Event", predicate: NSPredicate(format: "push == 2"),
+                                       subscriptionID: "report-nudge", options: [.firesOnRecordCreation, .firesOnRecordUpdate])
         let b = CKSubscription.NotificationInfo()
         b.shouldSendContentAvailable = true
         beat.notificationInfo = b
 
-        let result = try await db.modifySubscriptions(saving: [alert, beat], deleting: [])
+        let result = try await timed { try await $0.modifySubscriptions(saving: [alert, beat], deleting: []) }
         for (_, r) in result.saveResults { if case .failure(let e) = r { throw e } }
     }
     #endif

@@ -5,6 +5,16 @@ import Foundation
 public struct Report: Codable, Equatable, Sendable {
     public var format: Int? = 1
     public var machine: String?
+    /// Which Mac wrote it, so that two Macs can never pass for one.
+    public var machineID: String?
+    /// iCloud's own time for the report. Filled in when a device reads it; it does not depend on the home Mac's clock.
+    public var receivedAt: Date?
+    /// False: the Mac at home has no internet just now (only it can see this itself).
+    public var online: Bool?
+    /// Does the app open by itself when the Mac starts?
+    public var opensAtLogin: Bool?
+    /// When this copy of the app was built: a TestFlight copy stops opening after 90 days.
+    public var builtAt: Date?
     public var appVersion: String?
     /// When the Mac looked.
     public var at: Date
@@ -20,6 +30,8 @@ public struct Report: Codable, Equatable, Sendable {
 
     public var diskFree: Int64?
     public var diskTotal: Int64?
+    /// The level with a margin, so that a disk right at a limit does not ring again and again.
+    public var diskLevel: Int?
 
     public var claudeOpen: Bool?
     public var obsidianOpen: Bool?
@@ -41,6 +53,30 @@ public struct Report: Codable, Equatable, Sendable {
     public var heat: Int?
 
     public init(at: Date) { self.at = at }
+
+    /// When the report was last heard, by iCloud's clock if known.
+    public var heard: Date { receivedAt ?? at }
+}
+
+/// What the Mac at home noticed and has not delivered yet. Saved before sending; a line keeps its id through every retry,
+/// so nothing is told twice and nothing that came and went while iCloud was away is lost.
+public struct Outbox: Codable, Equatable, Sendable {
+    public var seen: Report?
+    public var pending: [Event] = []
+    public init() {}
+
+    public mutating func look(_ new: Report, _ limits: Limits, morning: Bool, cal: Calendar = .current) {
+        pending += Rules.events(old: seen, new: new, limits, cal: cal)
+        if morning {
+            let worst = Rules.live(new, limits, now: new.at, cal: cal).map(\.level).max() ?? .fine
+            pending.append(Event(at: new.at, part: "morning", level: worst, text: Rules.morningLine(new, limits, cal: cal), push: true))
+        }
+        // A "Good morning" that could not leave for three hours is no longer worth sending.
+        pending.removeAll { $0.part == "morning" && new.at.timeIntervalSince($0.at) > 3 * 3_600 }
+        if pending.count > 200 { pending.removeFirst(pending.count - 200) }
+        seen = new
+    }
+    public mutating func delivered(_ ids: Set<String>) { pending.removeAll { ids.contains($0.id) } }
 }
 
 /// The limits he chose. They travel between his devices in iCloud's small settings store.
@@ -98,6 +134,9 @@ public struct Verdict: Equatable, Sendable {
     public var title: String
     public var detail: String
     public var silent: Bool = false
+    public init(level: Level, title: String, detail: String, silent: Bool = false) {
+        self.level = level; self.title = title; self.detail = detail; self.silent = silent
+    }
 }
 
 /// One line for the diary, and for a notification when `push` is set.

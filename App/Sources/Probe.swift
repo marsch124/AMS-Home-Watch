@@ -13,22 +13,27 @@ import HomeWatchCore
     @Published var samFolderName: String?
     @Published var photosState = "unknown"
     @Published var lastSent: Date?
-    @Published var sendNote: String?
 
     nonisolated static let backupRecord = "/Library/Preferences/com.apple.TimeMachine.plist"
     nonisolated static let updateRecord = "/Library/Preferences/com.apple.SoftwareUpdate.plist"
 
     private var timer: Timer?
     private var activity: NSObjectProtocol?
-    private var looking = false
+    private var lookingSince: Date?
+    private var force = false
     private var worstHeat = 0
     private var outageFrom: Date?
     private var samURL: URL?
     private let d = UserDefaults.standard
 
-    private var sent: Report? {
-        get { d.data(forKey: "probe.sent").flatMap { try? Cloud.decoder.decode(Report.self, from: $0) } }
-        set { d.set(newValue.flatMap { try? Cloud.encoder.encode($0) }, forKey: "probe.sent") }
+    private var box: Outbox {
+        get { d.data(forKey: "probe.outbox").flatMap { try? Cloud.decoder.decode(Outbox.self, from: $0) } ?? Outbox() }
+        set { d.set(try? Cloud.encoder.encode(newValue), forKey: "probe.outbox") }
+    }
+    /// This Mac's own mark, made once.
+    private var machineID: String {
+        if let id = d.string(forKey: "probe.machineID") { return id }
+        let id = UUID().uuidString; d.set(id, forKey: "probe.machineID"); return id
     }
 
     func start() {
@@ -50,25 +55,34 @@ import HomeWatchCore
         timer?.invalidate(); timer = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+        d.removeObject(forKey: "probe.outbox")
     }
+
+    /// Another Mac reported before; he says this one is the Mac at home now.
+    func takeOver() { force = true; Model.shared.otherHome = nil; Task { await look() } }
 
     private func noteHeat() { worstHeat = max(worstHeat, ProcessInfo.processInfo.thermalState.rawValue) }
 
     // MARK: One look
 
     func look() async {
-        guard !looking else { return }
-        looking = true; defer { looking = false }
+        // A look that never came back is given up after ten minutes.
+        if let since = lookingSince, Date().timeIntervalSince(since) < 600 { return }
+        let mine = Date(); lookingSince = mine
+        defer { if lookingSince == mine { lookingSince = nil } }
         noteHeat()
-        let now = Date()
+        var now = Date()
         var r = Report(at: now)
         r.machine = Host.current().localizedName ?? "The Mac at home"
         r.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        r.machineID = machineID
+        r.opensAtLogin = Self.canOpenAtLogin ? Self.opensAtLogin : nil
+        r.builtAt = Self.builtAt
         r.bootedAt = Self.bootTime()
         r.heat = worstHeat
 
         let folder = samURL
-        let found = await Task.detached(priority: .utility) { () -> Found in
+        var found = await Task.detached(priority: .utility) { () -> Found in
             var f = Found()
             (f.backupState, f.backupAt, f.backupDisk) = Self.readBackup()
             (f.updateState, f.updateNames) = Self.readUpdate()
@@ -84,10 +98,21 @@ import HomeWatchCore
 
         r.backupState = found.backupState; r.backupAt = found.backupAt; r.backupDisk = found.backupDisk
         r.diskFree = found.diskFree; r.diskTotal = found.diskTotal
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        r.claudeOpen = running.contains("com.anthropic.claudefordesktop")
-        r.obsidianOpen = running.contains("md.obsidian")
-        r.samFolderChosen = folder != nil; r.samChangedAt = found.samChangedAt
+        if let free = r.diskFree, let total = r.diskTotal, total > 0 {
+            r.diskLevel = Rules.diskLevel(share: Double(free) / Double(total), before: box.seen?.diskLevel.flatMap(Level.init)).rawValue
+        }
+        var (claude, obsidian) = Self.samApps()
+        // Something new looks wrong: look a second time before saying so. An app that updates itself, or a short hiccup, is no news.
+        let newlyClosed = (!claude && box.seen?.claudeOpen != false) || (!obsidian && box.seen?.obsidianOpen != false)
+        if newlyClosed || (!found.online && outageFrom == nil) {
+            try? await Task.sleep(for: .seconds(45))
+            (claude, obsidian) = Self.samApps()
+            if !found.online { found.online = await Self.internetWorks() }
+            now = Date(); r.at = now
+        }
+        r.claudeOpen = claude; r.obsidianOpen = obsidian
+        r.online = found.online
+        r.samFolderChosen = folder != nil || d.data(forKey: "probe.samFolder") != nil; r.samChangedAt = found.samChangedAt
         r.photosState = found.photosState; r.photosCount = found.photosCount
         r.photosWeekAgo = found.photosCount.flatMap { weekAgo(count: $0, now: now) }
         r.updateState = found.updateState
@@ -109,40 +134,57 @@ import HomeWatchCore
         r.outageFrom = d.object(forKey: "probe.lastOutageFrom") as? Date
         r.outageTo = d.object(forKey: "probe.lastOutageTo") as? Date
 
-        Model.shared.took(r)
-        guard found.online else { sendNote = "No internet at home: the report waits."; return }
-        guard Cloud.enabled else { sendNote = "This is a test copy: nothing is sent."; return }
+        guard timer != nil || Launch.sample else { return }   // no longer the Mac at home
+        let m = Model.shared
+        if m.otherHome == nil { m.took(r) }
+        guard Cloud.enabled else { m.homeNote = "This is a test copy: nothing is sent."; return }
 
-        let limits = Model.shared.limits
-        let old = sent
-        var events = Rules.events(old: old, new: r, limits)
-        let lastMorning = d.object(forKey: "probe.morning") as? Date
-        let morning = Rules.morningDue(limits, now: now, lastSent: lastMorning)
-        if morning {
-            let worst = Rules.rows(r, limits, now: now).map(\.level).max() ?? .fine
-            events.append(Event(at: now, part: "morning", level: worst, text: Rules.morningLine(r, limits), push: true))
-        }
-        let due = old == nil || now.timeIntervalSince(old!.at) >= Rules.reportEvery - 30
-        guard due || !events.isEmpty else { return }
+        // Kept on the disk before anything is sent.
+        var b = box
+        let morning = Rules.morningDue(m.limits, now: now, lastSent: d.object(forKey: "probe.morning") as? Date)
+        b.look(r, m.limits, morning: morning)
+        box = b
+        if morning { d.set(now, forKey: "probe.morning") }
+
+        let due = now.timeIntervalSince(lastSent ?? .distantPast) >= Rules.reportEvery - 30
+        guard due || !b.pending.isEmpty || force || m.homeNote != nil || m.otherHome != nil else { return }
+        if let problem = await Cloud.accountProblem() { m.homeNote = problem; return }
         do {
-            try await Cloud.save(r, events: events)
-            sent = r; lastSent = now; sendNote = nil
-            print("HomeWatch: report sent, \(events.count) diary lines")
+            // Two Macs that both think they are the one at home would hide each other's silence.
+            if !force, let there = try await Cloud.fetchReport(), let id = there.machineID, id != machineID {
+                m.otherHome = there.machine ?? "Another Mac"
+                box = Outbox()
+                await m.refresh()
+                return
+            }
+            let nudged = d.object(forKey: "probe.nudged") as? Date ?? .distantPast
+            let nudge = now.timeIntervalSince(nudged) >= Rules.nudgeEvery(m.limits) - 30
+            r.online = true   // it is, if this arrives
+            try await Cloud.save(r, events: b.pending, nudge: nudge)
+            var left = box; left.delivered(Set(b.pending.map(\.id))); box = left
+            lastSent = now; force = false
+            m.homeNote = nil; m.otherHome = nil
+            if nudge { d.set(now, forKey: "probe.nudged") }
+            print("HomeWatch: report sent, \(b.pending.count) diary lines, nudge \(nudge)")
             worstHeat = ProcessInfo.processInfo.thermalState.rawValue
-            if morning { d.set(now, forKey: "probe.morning") }
-            if !events.isEmpty { await Model.shared.refresh() }
+            if !b.pending.isEmpty { await m.refresh() }
             let pruned = d.object(forKey: "probe.pruned") as? Date ?? .distantPast
             if now.timeIntervalSince(pruned) > 86_400 {
                 d.set(now, forKey: "probe.pruned")
                 await Cloud.prune(before: now.addingTimeInterval(-Double(Rules.diaryDays) * 86_400))
             }
         } catch {
-            // Nothing is marked as sent: the next look tries the same report and diary lines again.
-            sendNote = Cloud.words(error)
+            // The diary lines stay on the disk with their ids: the next look sends the same ones again.
             print("HomeWatch: report NOT sent: \(error)")
-            Model.shared.cloudNote = sendNote
+            m.homeNote = Cloud.words(error)
         }
     }
+
+    static func samApps() -> (Bool, Bool) {
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        return (running.contains("com.anthropic.claudefordesktop"), running.contains("md.obsidian"))
+    }
+    static let builtAt: Date? = Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
 
     private struct Found: Sendable {
         var backupState = "unreadable"; var backupAt: Date?; var backupDisk: String?
@@ -214,9 +256,10 @@ import HomeWatchCore
     }
 
     nonisolated static func internetWorks() async -> Bool {
-        var req = URLRequest(url: URL(string: "https://www.apple.com/library/test/success.html")!)
-        req.httpMethod = "HEAD"; req.timeoutInterval = 10; req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        for _ in 0..<2 {
+        // Two of Apple's own pages made for this: one of them failing is not a break.
+        for page in ["https://www.apple.com/library/test/success.html", "https://captive.apple.com/hotspot-detect.html"] {
+            var req = URLRequest(url: URL(string: page)!)
+            req.httpMethod = "HEAD"; req.timeoutInterval = 10; req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
             if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 { return true }
         }
         return false

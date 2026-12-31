@@ -70,7 +70,7 @@ struct MenuPanel: View {
             }
         }
         .padding(11).frame(width: 300)
-        .task { await m.refresh() }
+        .onAppear { Task { await m.refresh() } }
     }
 }
 #endif

@@ -19,8 +19,9 @@ struct RootView: View {
         #endif
         .task { await start() }
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await m.refresh() }; checkNotices(ask: false) }
+            if p == .active, !m.isSample { Task { await m.refresh() }; checkNotices(ask: false) }
             #if os(iOS)
+            if p == .active, Cloud.enabled { Task { await Notices.signUp() } }
             if p == .background { AppDelegate.planRefresh() }
             #endif
         }
@@ -37,15 +38,9 @@ struct RootView: View {
     private func start() async {
         guard !m.isSample else { return }
         checkNotices(ask: true)
-        #if os(macOS)
-        if m.isHome { Probe.shared.start() }
-        #endif
         await m.refresh()
         #if os(iOS)
-        if Cloud.enabled {
-            do { try await Cloud.subscribe() }
-            catch { m.noticeNote = "This device could not ask iCloud for notifications. " + Cloud.words(error) }
-        }
+        if Cloud.enabled { await Notices.signUp() }
         #endif
     }
     private func checkNotices(ask: Bool) {
@@ -74,8 +69,9 @@ struct NowView: View {
     var body: some View {
         PageScroll {
             if let n = m.cloudNote { NoteLine(icon: "icloud.slash", text: n).accessibilityIdentifier("note-cloud") }
-            if let n = m.noticeNote {
-                NoteLine(icon: "bell.slash", text: n, button: Self.settingsButton).accessibilityIdentifier("note-notice")
+            ForEach(m.noticeNotes, id: \.self) { n in
+                NoteLine(icon: "bell.slash", text: n, button: n == m.permissionNote || n == m.backgroundNote ? Self.settingsButton : nil)
+                    .accessibilityIdentifier("note-notice")
             }
             VerdictCard(v: m.verdict)
             if !m.rows.isEmpty {
@@ -88,7 +84,10 @@ struct NowView: View {
             }
             #if os(macOS)
             if m.isHome {
-                Text(Probe.shared.sendNote ?? "This Mac is the one at home. It looks every 5 minutes and tells your other devices.")
+                if m.otherHome != nil {
+                    Button("Make this the Mac at home") { Probe.shared.takeOver() }.buttonStyle(MainButtonStyle())
+                }
+                Text(m.homeNote ?? "This Mac is the one at home. It looks every 5 minutes and tells your other devices.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
             #endif
@@ -187,7 +186,10 @@ struct DiaryView: View {
     var body: some View {
         PageScroll {
             if let n = m.cloudNote { NoteLine(icon: "icloud.slash", text: n) }
-            if m.diary.isEmpty {
+            if m.diary.isEmpty, m.cloudNote != nil || !m.loaded {
+                Text(m.loaded ? "The diary could not be fetched." : "Fetching the diary").font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).card()
+            } else if m.diary.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Nothing went wrong").font(.headline)
                     Text("The diary keeps what the Mac at home noticed in the last 30 days.").font(.footnote).foregroundStyle(.secondary)
