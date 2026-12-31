@@ -87,7 +87,8 @@ struct NowView: View {
                 if m.otherHome != nil {
                     Button("Make this the Mac at home") { Probe.shared.takeOver() }.buttonStyle(MainButtonStyle())
                 }
-                Text(m.homeNote ?? "This Mac is the one at home. It looks every 5 minutes and tells your other devices.")
+                Text(m.homeNote ?? (m.otherHome != nil ? "Only one Mac can be the one at home. The rows show what the other one reports."
+                                    : "This Mac is the one at home. It looks every 5 minutes and tells your other devices."))
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
             #endif
