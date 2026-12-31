@@ -17,12 +17,13 @@ import HomeWatchCore
     @Published var now = Date()
     /// What stops iCloud, in plain words; nil when it works.
     @Published var cloudNote: String?
-    /// Why an alarm could not reach this device. Three separate reasons: one going away never hides another.
+    /// Why an alarm could not reach this device. Separate reasons: one going away never hides another.
     @Published var permissionNote: String?
     @Published var signupNote: String?
     @Published var planNote: String?
+    @Published var registerNote: String?
     @Published var backgroundNote: String?
-    var noticeNotes: [String] { [permissionNote, signupNote, planNote, backgroundNote].compactMap { $0 } }
+    var noticeNotes: [String] { [permissionNote, signupNote, registerNote, planNote, backgroundNote].compactMap { $0 } }
     /// On the Mac at home: why its reports do not arrive; nil when they do.
     @Published var homeNote: String?
     /// On the Mac at home: the name of another Mac that already reports.
@@ -40,14 +41,18 @@ import HomeWatchCore
     private var lastRefresh = Date.distantPast
 
     var isHome: Bool { role == "home" }
-    /// The Mac at home knows itself. Any other device knows nothing once iCloud has been out of reach for 15 minutes.
+    /// The Mac at home knows itself. Any other device knows only what iCloud told it in the last 15 minutes:
+    /// a report kept from yesterday never makes the card green or red by itself.
     var reachable: Bool {
-        if isSample || (isHome && otherHome == nil) || cloudNote == nil { return true }
+        if isSample || (isHome && otherHome == nil) { return true }
         return answeredAt.map { now.timeIntervalSince($0) < 900 } ?? false
     }
     var verdict: Verdict {
         if isHome, let other = otherHome {
             return Verdict(level: .alarm, title: "Two Macs at home", detail: "\(other) already reports. This Mac sends nothing.")
+        }
+        if !reachable, cloudNote == nil {
+            return Verdict(level: .unknown, title: "Checking", detail: "Asking iCloud how home is.")
         }
         let v = Rules.verdict(report, limits, now: now, reachable: reachable)
         if isHome, let homeNote, v.level != .alarm { return Verdict(level: .soon, title: "Reports do not arrive", detail: homeNote) }
@@ -124,12 +129,18 @@ import HomeWatchCore
         role = new
         guard !isSample else { return }
         report = nil; homeNote = nil; otherHome = nil; cache()
-        if new == "home" { Probe.shared.start() } else { Probe.shared.stop(); Task { await refresh() } }
+        if new == "home" { Probe.shared.start() } else {
+            Probe.shared.stop()
+            Task { await Probe.shared.release(); await refresh() }
+        }
         afterChange()
     }
     #endif
 
-    func refresh() async {
+    /// In a task of its own: a panel that closes, or a pull that is let go, never cuts it off half-way.
+    func refresh() async { await Task { await self.fetch() }.value }
+
+    private func fetch() async {
         guard !isSample else { return }
         guard Cloud.enabled else { cloudNote = "This is a test copy: it is not connected to iCloud."; loaded = true; return }
         // A refresh that never came back is given up after three minutes.
@@ -137,6 +148,9 @@ import HomeWatchCore
         refreshingSince = Date(); lastRefresh = Date()
         defer { refreshingSince = nil; loaded = true }
         if let problem = await Cloud.accountProblem() { cloudNote = problem; afterChange(); return }
+        #if os(macOS)
+        if !isHome { await Probe.shared.release() }
+        #endif
         do {
             if !isHome || otherHome != nil {
                 // iCloud holds one report, and that one is the truth. It counts at once, whatever the diary does.

@@ -191,6 +191,8 @@ struct MacSetupSheet: View {
     var first: Bool
     @State private var atLogin = Probe.opensAtLogin
     @State private var loginNote: String?
+    /// Open at start was switched on here by choosing "The Mac at home": choosing "Another Mac" takes it back.
+    @State private var switchedOn = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -217,27 +219,32 @@ struct MacSetupSheet: View {
                         step(.photos, probe.photosState == "ok" ? "Allowed" : probe.photosState == "notAllowed" ? "Refused: allow it in System Settings, Privacy, Photos" : "Not asked yet",
                              probe.photosState == "ok", "Allow Photos", "Only the number of items is read.") { probe.askPhotos() }
                     }.card()
+                }
+                if m.role != nil {
                     Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(Part.heat.tint).padding(.top, 8)
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Open Home Watch when this Mac starts", isOn: Binding(get: { atLogin }, set: { on in
                             loginNote = Probe.setOpenAtLogin(on); atLogin = Probe.opensAtLogin
                         })).tint(Part.heat.fill).disabled(!Probe.canOpenAtLogin)
-                        Text(loginNote ?? (Probe.canOpenAtLogin ? "After a power cut the Mac must report again by itself." : "Only the installed app can open at login."))
+                        Text(loginNote ?? (Probe.canOpenAtLogin ? m.isHome ? "After a power cut the Mac must report again by itself." : "The house is then always in the menu bar." : "Only the installed app can open at login."))
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.padding(.vertical, 7).card()
                 }
             }
         }
-        .frame(width: 440, height: m.isHome ? 620 : 260)
+        .frame(width: 440, height: m.isHome ? 620 : 340)
         .interactiveDismissDisabled(first)
     }
 
     private func choice(_ title: String, _ detail: String, _ icon: String, _ role: String) -> some View {
         let on = m.role == role
         return Button {
+            guard role != m.role else { return }
             m.choose(role)
             // A Mac that is watched must open the app by itself after a power cut: on from the start, he can switch it off.
-            if role == "home", Probe.canOpenAtLogin, !Probe.opensAtLogin { loginNote = Probe.setOpenAtLogin(true) }
+            if role == "home", Probe.canOpenAtLogin, !Probe.opensAtLogin {
+                loginNote = Probe.setOpenAtLogin(true); switchedOn = Probe.opensAtLogin
+            } else if role == "viewer", switchedOn { loginNote = Probe.setOpenAtLogin(false); switchedOn = false }
             atLogin = Probe.opensAtLogin
         } label: {
             VStack(spacing: 3) {

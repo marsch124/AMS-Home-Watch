@@ -66,7 +66,12 @@ public struct Outbox: Codable, Equatable, Sendable {
     public init() {}
 
     public mutating func look(_ new: Report, _ limits: Limits, morning: Bool, cal: Calendar = .current) {
-        pending += Rules.events(old: seen, new: new, limits, cal: cal)
+        let fresh = Rules.events(old: seen, new: new, limits, cal: cal)
+        // Trouble that is already over when it can at last be told goes in the diary only: no alarm for it.
+        for over in fresh where over.level == .fine {
+            for i in pending.indices where pending[i].part == over.part { pending[i].push = false }
+        }
+        pending += fresh
         if morning {
             let worst = Rules.live(new, limits, now: new.at, cal: cal).map(\.level).max() ?? .fine
             pending.append(Event(at: new.at, part: "morning", level: worst, text: Rules.morningLine(new, limits, cal: cal), push: true))

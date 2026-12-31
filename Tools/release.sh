@@ -26,7 +26,7 @@ one() {   # one <name> <destination> <scheme>
   echo "== archive $1 build $BUILD"
   # Always from nothing: a build folder left from the last release once kept a NEW file out of the app.
   rm -rf "${OUT:?}/dd-$1" "${OUT:?}/$1.xcarchive"
-  xcodebuild archive -project AMSHomeWatch.xcodeproj -scheme "$3" -destination "$2" \
+  xcodebuild archive HOMEWATCH_BUILT_AT="$(date +%s)" -project AMSHomeWatch.xcodeproj -scheme "$3" -destination "$2" \
     -archivePath "$OUT/$1.xcarchive" -derivedDataPath "$OUT/dd-$1" CURRENT_PROJECT_VERSION="$BUILD" \
     -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
     2>&1 | grep -E "error:|warning: .*provision|ARCHIVE (SUCCEEDED|FAILED)" | sort -u

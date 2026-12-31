@@ -30,11 +30,17 @@ import HomeWatchCore
         get { d.data(forKey: "probe.outbox").flatMap { try? Cloud.decoder.decode(Outbox.self, from: $0) } ?? Outbox() }
         set { d.set(try? Cloud.encoder.encode(newValue), forKey: "probe.outbox") }
     }
-    /// This Mac's own mark, made once.
-    private var machineID: String {
+    /// This Mac's own mark. It is the Mac's, not the app's, so it stays the same when the app is installed again.
+    private lazy var machineID: String = {
         if let id = d.string(forKey: "probe.machineID") { return id }
-        let id = UUID().uuidString; d.set(id, forKey: "probe.machineID"); return id
-    }
+        var bytes = uuid_t(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        var wait = timespec(tv_sec: 2, tv_nsec: 0)
+        let ok = withUnsafeMutablePointer(to: &bytes) { $0.withMemoryRebound(to: UInt8.self, capacity: 16) { gethostuuid($0, &wait) } } == 0
+        let id = ok ? UUID(uuid: bytes).uuidString : UUID().uuidString
+        d.set(id, forKey: "probe.machineID"); return id
+    }()
+    /// Asked for a look while one was running: another follows at once.
+    private var again = false
 
     func start() {
         guard timer == nil, !Launch.sample else { return }
@@ -48,6 +54,7 @@ import HomeWatchCore
         let t = Timer.scheduledTimer(withTimeInterval: Rules.lookEvery, repeats: true) { [weak self] _ in Task { @MainActor in await self?.look() } }
         t.tolerance = 20
         timer = t
+        d.removeObject(forKey: "probe.release")
         Task { await look() }
     }
 
@@ -55,7 +62,16 @@ import HomeWatchCore
         timer?.invalidate(); timer = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+        force = false; again = false; lastSent = nil
+        if Cloud.enabled { d.set(true, forKey: "probe.release") }
         d.removeObject(forKey: "probe.outbox")
+    }
+
+    /// Takes this Mac's last report out of iCloud after it stopped being the one at home. Tried again until it worked.
+    func release() async {
+        guard timer == nil, Cloud.enabled, d.bool(forKey: "probe.release") else { return }
+        do { try await Cloud.removeReport(of: machineID); if timer == nil { d.removeObject(forKey: "probe.release") } }
+        catch { print("HomeWatch: old report not taken away yet: \(error)") }
     }
 
     /// Another Mac reported before; he says this one is the Mac at home now.
@@ -67,9 +83,14 @@ import HomeWatchCore
 
     func look() async {
         // A look that never came back is given up after ten minutes.
-        if let since = lookingSince, Date().timeIntervalSince(since) < 600 { return }
+        if let since = lookingSince, Date().timeIntervalSince(since) < 600 { again = true; return }
         let mine = Date(); lookingSince = mine
-        defer { if lookingSince == mine { lookingSince = nil } }
+        defer {
+            if lookingSince == mine {
+                lookingSince = nil
+                if again { again = false; if timer != nil { Task { await look() } } }
+            }
+        }
         noteHeat()
         var now = Date()
         var r = Report(at: now)
@@ -141,7 +162,8 @@ import HomeWatchCore
 
         // Kept on the disk before anything is sent.
         var b = box
-        let morning = Rules.morningDue(m.limits, now: now, lastSent: d.object(forKey: "probe.morning") as? Date)
+        // Written when it can also leave: one from the middle of a break would tell of a break already over.
+        let morning = found.online && Rules.morningDue(m.limits, now: now, lastSent: d.object(forKey: "probe.morning") as? Date)
         b.look(r, m.limits, morning: morning)
         box = b
         if morning { d.set(now, forKey: "probe.morning") }
@@ -159,9 +181,11 @@ import HomeWatchCore
             }
             let nudged = d.object(forKey: "probe.nudged") as? Date ?? .distantPast
             let nudge = now.timeIntervalSince(nudged) >= Rules.nudgeEvery(m.limits) - 30
+            guard timer != nil else { return }   // he changed his mind meanwhile
             r.online = true   // it is, if this arrives
             try await Cloud.save(r, events: b.pending, nudge: nudge)
             var left = box; left.delivered(Set(b.pending.map(\.id))); box = left
+            guard timer != nil else { d.set(true, forKey: "probe.release"); await release(); return }
             lastSent = now; force = false
             m.homeNote = nil; m.otherHome = nil
             if nudge { d.set(now, forKey: "probe.nudged") }
@@ -184,7 +208,8 @@ import HomeWatchCore
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         return (running.contains("com.anthropic.claudefordesktop"), running.contains("md.obsidian"))
     }
-    static let builtAt: Date? = Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+    /// Stamped into the app by Tools/release.sh; a copy built any other way has none.
+    static let builtAt: Date? = (Bundle.main.object(forInfoDictionaryKey: "HomeWatchBuiltAt") as? String).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
 
     private struct Found: Sendable {
         var backupState = "unreadable"; var backupAt: Date?; var backupDisk: String?

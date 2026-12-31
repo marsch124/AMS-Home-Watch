@@ -102,7 +102,7 @@ struct NowView: View {
 
     private func again() async {
         #if os(macOS)
-        if m.isHome { await Probe.shared.look() }
+        if m.isHome { await Task { await Probe.shared.look() }.value }
         #endif
         await m.refresh()
         m.now = Date()

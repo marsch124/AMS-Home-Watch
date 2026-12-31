@@ -87,6 +87,9 @@ targets:
     info:
       path: App/Config/Mac-Info.plist
       properties:
+        HomeWatchBuiltAt: $(HOMEWATCH_BUILT_AT)
+        NSSupportsAutomaticTermination: false
+        NSSupportsSuddenTermination: false
         CFBundleDisplayName: AMS Home Watch
         CFBundleName: AMS Home Watch
         CFBundleDevelopmentRegion: en

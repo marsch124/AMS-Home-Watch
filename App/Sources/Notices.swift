@@ -60,6 +60,8 @@ enum Notices {
         let m = Model.shared
         m.backgroundNote = UIApplication.shared.backgroundRefreshStatus == .available ? nil
             : "Background App Refresh is off for Home Watch, so the silence alarm can ring although home is well."
+        // Asked again each time: iOS answers at once when it is already done.
+        UIApplication.shared.registerForRemoteNotifications()
         guard !signedUp else { return }
         do { try await Cloud.subscribe(); signedUp = true; m.signupNote = nil }
         catch { m.signupNote = "This device could not ask iCloud for alarms yet. " + Cloud.words(error) }
@@ -96,7 +98,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Self.planRefresh()
             let work = Task { @MainActor in
                 await Model.shared.refresh()
-                task.setTaskCompleted(success: true)
+                if !Task.isCancelled { task.setTaskCompleted(success: true) }
             }
             task.expirationHandler = { work.cancel(); task.setTaskCompleted(success: false) }
         }
@@ -119,8 +121,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in Model.shared.registerNote = nil }
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Task { @MainActor in Model.shared.planNote = "This device could not sign up for notifications: \(error.localizedDescription)" }
+        Task { @MainActor in Model.shared.registerNote = "This device could not sign up for notifications: \(error.localizedDescription)" }
     }
 }
 #endif

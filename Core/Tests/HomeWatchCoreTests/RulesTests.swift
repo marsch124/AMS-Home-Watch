@@ -132,6 +132,7 @@ final class RulesTests: XCTestCase {
         r.at += 300; r.claudeOpen = true; box.look(r, Limits(), morning: false, cal: cal)
         XCTAssertEqual(box.pending.map(\.part), ["internet", "sam", "sam"])
         XCTAssertEqual(try saved(box).pending.map(\.id), box.pending.map(\.id))
+        XCTAssertEqual(box.pending.map(\.push), [true, false, false], "an alarm already over does not ring late")
         box.delivered(Set(box.pending.prefix(2).map(\.id))); XCTAssertEqual(box.pending.map(\.level), [.fine])
         // An old "Good morning" is dropped.
         box = Outbox(); box.look(good(), Limits(), morning: true, cal: cal); XCTAssertEqual(box.pending.count, 1)
@@ -145,6 +146,7 @@ final class RulesTests: XCTestCase {
         r = good(); r.photosCount = 0; XCTAssertEqual(row(.photos, r).level, .soon)
         r.photosCount = 40_000; XCTAssertEqual(row(.photos, r).level, .soon)
         r = good(); r.opensAtLogin = false; XCTAssertEqual(row(.mac, r).level, .soon)
+        XCTAssertEqual(Rules.morningLine(r, Limits(), cal: cal), "Good morning. Look soon: Mac mini won't report after a restart.")
         r = good(); r.builtAt = date("2026-10-01 09:00"); XCTAssertEqual(row(.mac, r).level, .soon)
         // iCloud's time counts, not a home clock that runs two hours ahead.
         r = good(); r.at = date("2026-12-31 11:37"); r.receivedAt = date("2026-12-31 09:37")

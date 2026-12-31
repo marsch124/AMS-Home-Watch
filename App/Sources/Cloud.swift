@@ -79,6 +79,13 @@ enum Cloud {
         for (_, r) in result.saveResults { if case .failure(let e) = r { throw e } }
     }
 
+    /// A Mac that is no longer the one at home takes its own report away, never another Mac's.
+    static func removeReport(of machineID: String) async throws {
+        guard let there = try await fetchReport(), there.machineID == machineID else { return }
+        let result = try await timed { try await $0.modifyRecords(saving: [], deleting: [reportID]) }
+        for (_, r) in result.deleteResults { if case .failure(let e) = r { throw e } }
+    }
+
     static func record(_ e: Event, push: Int? = nil) -> CKRecord {
         let rec = CKRecord(recordType: "Event", recordID: CKRecord.ID(recordName: "event-" + e.id))
         rec["text"] = e.text as CKRecordValue

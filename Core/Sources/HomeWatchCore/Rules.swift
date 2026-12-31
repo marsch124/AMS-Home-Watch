@@ -96,10 +96,10 @@ public enum Rules {
                 return Row(part: p, value: "Restarted " + whenLower(b, now: now, cal), detail: "A power cut, an update, or you", level: .soon)
             }
             if r.opensAtLogin == false {
-                return Row(part: p, value: "On", detail: "Home Watch would not open by itself after a restart", level: .soon)
+                return Row(part: p, value: "Won't report after a restart", detail: "Open at start is off for Home Watch there", level: .soon)
             }
             if let built = r.builtAt, now.timeIntervalSince(built) > 75 * 86_400 {
-                return Row(part: p, value: "On", detail: "Update Home Watch there: a test version stops after 90 days", level: .soon)
+                return Row(part: p, value: "Needs a new Home Watch", detail: "Update it there: a test version stops after 90 days", level: .soon)
             }
             return Row(part: p, value: "On", detail: "Running \(days(Int(up / 86_400))) without a restart", level: .fine)
         case .internet:
@@ -160,7 +160,7 @@ public enum Rules {
             }
             if n == 0 { return Row(part: p, value: "Empty", detail: "The Photos library has no items", level: .soon) }
             if let w = r.photosWeekAgo, w >= 50, Double(n) < Double(w) * 0.9 {
-                return Row(part: p, value: grouped(n) + " items", detail: "\(grouped(w - n)) fewer than a week ago", level: .soon)
+                return Row(part: p, value: grouped(w - n) + " items fewer", detail: "\(grouped(n)) now, \(grouped(w)) a week ago", level: .soon)
             }
             var d = "Counted only"
             if let w = r.photosWeekAgo { d += n > w ? ", grew by \(grouped(n - w)) this week" : n < w ? ", \(grouped(w - n)) fewer than a week ago" : ", no new ones this week" }
@@ -260,7 +260,7 @@ public enum Rules {
         }
     }
     /// "Restarted today" reads "restarted today" inside a sentence; a name (Claude, macOS 27.2) keeps its letters.
-    static let plainStarts: Set<String> = ["Restarted", "Was", "Away", "Empty", "Notes", "Can't", "Not", "Never", "Hot", "Too", "No"]
+    static let plainStarts: Set<String> = ["Restarted", "Was", "Away", "Empty", "Notes", "Won't", "Needs", "Can't", "Not", "Never", "Hot", "Too", "No"]
     static func lowerFirst(_ s: String) -> String {
         guard let first = s.split(separator: " ").first, plainStarts.contains(String(first)) else { return s }
         return s.prefix(1).lowercased() + s.dropFirst()

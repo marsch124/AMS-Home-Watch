@@ -33,6 +33,9 @@ struct HomeWatchApp: App {
 /// The watching belongs to the app, not to its window: it starts with the app and goes on when the window is closed.
 @MainActor final class MacDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // macOS may otherwise end an app without a window to save memory: then nobody watches.
+        ProcessInfo.processInfo.disableAutomaticTermination("Home Watch keeps watching")
+        ProcessInfo.processInfo.disableSuddenTermination()
         let m = Model.shared
         if m.isHome { Probe.shared.start() }
         Task { await m.refresh() }
