@@ -1,0 +1,4 @@
+AMS Home Watch 0.1.1 — its own address (Mac)
+
+In Safari, type amshomewatch:// in the address bar: the app comes to the front on Now.
+Nothing else has changed; your data is as before.

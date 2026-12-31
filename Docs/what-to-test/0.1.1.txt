@@ -1,0 +1,4 @@
+AMS Home Watch 0.1.1 — its own address (iPhone and iPad)
+
+In AMS Walk Through, open the step "Home Watch": the app opens on Now, no longer the TestFlight page.
+Nothing else has changed; your data is as before.

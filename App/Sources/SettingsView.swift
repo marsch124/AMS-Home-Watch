@@ -48,6 +48,7 @@ struct SettingsView: View {
         #if os(iOS)
         .navigationTitle("Settings")
         #endif
+        .onChange(of: sheet, initial: true) { _, open in m.sheetOpen = open != nil }
         .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { sheet = nil } })) {
             switch sheet {
             case "limits": LimitsSheet(draft: m.limits)

@@ -1,4 +1,4 @@
-# AMS Home Watch: specification (0.1)
+# AMS Home Watch: specification (0.1.1)
 
 ## Roles
 - One Mac is "the Mac at home" (chosen in the set-up sheet, kept on that Mac only). It looks and reports.
@@ -42,6 +42,9 @@
 - Everything else goes in the diary only.
 
 - What keeps an alarm from arriving (notifications refused, iCloud sign-up failed, background refresh off) stands on the Now page, each with its own line.
+
+## Its own address (0.1.1)
+- `amshomewatch://` opens the app on Now (iPhone, iPad, Mac). A page open in Settings stays. Anything after the address is ignored; it changes no data. AMS Walk Through uses it.
 
 ## Limits
 - Kept in iCloud's small settings store, so all devices use the same ones. Backup age: 1 day, 3 days (default), 1 week.

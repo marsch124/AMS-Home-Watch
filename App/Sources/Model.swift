@@ -32,6 +32,10 @@ import HomeWatchCore
     @Published private var answeredAt: Date?
     @Published var loaded = false
     @Published var tab = Launch.tab ?? "now"
+    /// A page with Done is open in Settings.
+    @Published var sheetOpen = false
+    /// `amshomewatch://` leads to Now, where the answer stands. An open page in Settings stays.
+    func cameByLink() { if !sheetOpen { tab = "now" } }
     /// Mac only: "home" (this Mac is watched), "viewer", or nil (not asked yet).
     @Published var role: String? { didSet { if !isSample { UserDefaults.standard.set(role, forKey: "role") } } }
 

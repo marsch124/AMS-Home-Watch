@@ -17,6 +17,7 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { m.role == nil && !m.isSample }, set: { _ in })) { MacSetupSheet(first: true) }
         .onAppear { if Launch.dark { NSApp.appearance = NSAppearance(named: .darkAqua) } }
         #endif
+        .onOpenURL { _ in m.cameByLink() }
         .task { await start() }
         .onChange(of: phase) { _, p in
             if p == .active, !m.isSample { Task { await m.refresh() }; checkNotices(ask: false) }

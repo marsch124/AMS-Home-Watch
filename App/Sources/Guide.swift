@@ -52,6 +52,10 @@ enum Guide {
     ]
 
     static let whatsNew: [Part] = [
+        Part(title: "0.1.1, its own address", tint: P.internet.tint, lines: [
+            Line(text: "New: Home Watch has its own address, amshomewatch://. AMS Walk Through opens it as a step, and a Shortcut can too."),
+            Line(text: "New: the address leads to Now, where the answer stands. An open page in Settings stays open."),
+        ]),
         Part(title: "0.1, the first version", tint: P.mac.tint, lines: [
             Line(text: "New: Home Watch for iPhone, iPad and Mac."),
             Line(text: "New: the Mac at home reports through iCloud every 10 minutes."),

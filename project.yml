@@ -14,8 +14,8 @@ settings:
     DEVELOPMENT_TEAM: D24ENP83QQ
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "2"
 packages:
   HomeWatchCore:
     path: Core
@@ -53,6 +53,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleIconName: AppIcon
+        # amshomewatch:// opens the app (AMS Walk Through, a Shortcut). Bare address only: no pages behind it.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.schabbauer.AMSHomeWatch
+            CFBundleURLSchemes: [amshomewatch]
+            CFBundleTypeRole: Viewer
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSupportsIndirectInputEvents: true
         UIBackgroundModes: [remote-notification, fetch]
@@ -96,6 +101,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleIconName: AppIcon
+        # amshomewatch:// opens the app (AMS Walk Through, a Shortcut). Bare address only: no pages behind it.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.schabbauer.AMSHomeWatch
+            CFBundleURLSchemes: [amshomewatch]
+            CFBundleTypeRole: Viewer
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.utilities
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
