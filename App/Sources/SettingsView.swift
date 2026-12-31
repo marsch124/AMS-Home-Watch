@@ -248,7 +248,7 @@ struct MacSetupSheet: View {
             atLogin = Probe.opensAtLogin
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 22))
+                Image(systemName: icon).font(.system(size: 22)).frame(height: 26)
                 Text(title).font(.callout.weight(.semibold))
                 Text(detail).font(.footnote).opacity(0.9)
             }
