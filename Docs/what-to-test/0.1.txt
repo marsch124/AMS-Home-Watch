@@ -1,0 +1,4 @@
+0.1, the first version
+- iPhone and iPad: open it, allow notifications. It says "No report yet" until the Mac mini at home runs the app.
+- MacBook: open it, choose "Another Mac". Look for the house in the menu bar.
+- Mac mini: open it, choose "The Mac at home", then do the steps in the same window: the switch for Time Machine, Sam's folder, Photos, and open at start.

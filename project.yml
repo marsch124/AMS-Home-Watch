@@ -1,0 +1,123 @@
+# XcodeGen spec: run `xcodegen generate` (the .xcodeproj is not in git).
+# ONE codebase, two apps under one identity: iPhone/iPad (looks) and the Mac app (looks, and on the Mac at home: checks and reports).
+# Rules live in Core/ (HomeWatchCore, `swift test --package-path Core`), screens in App/.
+# Nothing real ever goes in this repository: invented values only.
+name: AMSHomeWatch
+options:
+  bundleIdPrefix: com.schabbauer
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: D24ENP83QQ
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  HomeWatchCore:
+    path: Core
+targets:
+  AMSHomeWatch:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources
+    dependencies:
+      - package: HomeWatchCore
+    settings:
+      base:
+        PRODUCT_NAME: "AMS Home Watch"
+        PRODUCT_MODULE_NAME: AMSHomeWatch
+        EXECUTABLE_NAME: AMSHomeWatch
+        PRODUCT_BUNDLE_IDENTIFIER: com.schabbauer.AMSHomeWatch
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: App/Config/iOS-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: App/Config/iOS-Local.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: App/Config/iOS.entitlements
+    info:
+      path: App/Config/iOS-Info.plist
+      properties:
+        CFBundleDisplayName: Home Watch
+        CFBundleName: AMS Home Watch
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSupportsIndirectInputEvents: true
+        UIBackgroundModes: [remote-notification, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.schabbauer.AMSHomeWatch.refresh]
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  AMSHomeWatchMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources
+    dependencies:
+      - package: HomeWatchCore
+    settings:
+      base:
+        PRODUCT_NAME: "AMS Home Watch"
+        PRODUCT_MODULE_NAME: AMSHomeWatch
+        PRODUCT_BUNDLE_IDENTIFIER: com.schabbauer.AMSHomeWatch
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: App/Config/Mac-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: App/Config/Mac-Local.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: App/Config/Mac.entitlements
+    info:
+      path: App/Config/Mac-Info.plist
+      properties:
+        CFBundleDisplayName: AMS Home Watch
+        CFBundleName: AMS Home Watch
+        CFBundleDevelopmentRegion: en
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.utilities
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSPhotoLibraryUsageDescription: Counts the items in the Photos library on the Mac at home, so you can see from afar that it is there and growing. No picture is opened or sent.
+  AMSHomeWatchUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: AMSHomeWatch
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.schabbauer.AMSHomeWatchUITests
+        TEST_TARGET_NAME: AMSHomeWatch
+schemes:
+  AMSHomeWatch:
+    build:
+      targets: {AMSHomeWatch: all}
+    test:
+      targets: [AMSHomeWatchUITests]
+    archive:
+      config: Release
+  AMSHomeWatchMac:
+    build:
+      targets: {AMSHomeWatchMac: all}
+    archive:
+      config: Release
